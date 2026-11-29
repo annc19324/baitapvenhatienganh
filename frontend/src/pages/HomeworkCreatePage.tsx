@@ -54,7 +54,7 @@ export const HomeworkCreatePage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [code, setCode] = useState(() => generatePinCode());
   const [levelId, setLevelId] = useState<EducationLevelId>('THCS');
-  const [timeLimitMinutes, setTimeLimitMinutes] = useState(15);
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState(0);
   const [status, setStatus] = useState<'ACTIVE' | 'CLOSED'>('ACTIVE');
 
   // Full Theory Editor state
@@ -638,10 +638,12 @@ A. Lựa chọn A
 *B. Lựa chọn B  ← dấu * = đáp án đúng
 C. Lựa chọn C
 D. Lựa chọn D
+[Giải thích đáp án đặt trong ngoặc vuông]
 
 Đề bài câu 2:
 *A. Đáp án 1
-*C. Đáp án 2    ← nhiều * = nhiều đáp án`}</pre>
+*C. Đáp án 2    ← nhiều * = nhiều đáp án
+[Giải thích câu 2]`}</pre>
                 </div>
                 <div className="space-y-2">
                   <div>

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
   Clock,
   CheckCircle2,
@@ -45,9 +45,52 @@ const isQuestionAnswered = (q: HomeworkQuestion, ans: any): boolean => {
   return true;
 };
 
+const isQuestionCorrect = (
+  q: HomeworkQuestion,
+  ans: any,
+  checked?: boolean
+): boolean | null => {
+  if (!isQuestionAnswered(q, ans)) return null;
+  if (q.type === 'MULTIPLE_CHOICE' || q.type === 'PRONUNCIATION') {
+    return ans === q.correctOptionIndex;
+  }
+  if (q.type === 'MULTI_SELECT') {
+    const expected = [...(q.correctOptionIndices || [])].sort((a, b) => a - b);
+    const given = Array.isArray(ans) ? [...ans].sort((a, b) => a - b) : [];
+    return expected.length > 0 && expected.length === given.length && expected.every((v, i) => v === given[i]);
+  }
+  if (q.type === 'ERROR_CORRECTION') {
+    return typeof ans === 'object' && ans !== null && ans.option === q.correctOption;
+  }
+  if (q.type === 'FILL_BLANK') {
+    if (checked === false) return null;
+    const accepted = (q.acceptedAnswers || []).map((a) => a.trim().toLowerCase());
+    const given = (typeof ans === 'string' ? ans : '').trim().toLowerCase();
+    return accepted.includes(given) || (accepted.length === 0 && given.length > 0);
+  }
+  if (q.type === 'WORD_REORDER') {
+    const totalWords = (q.words || []).length;
+    const givenWords = (typeof ans === 'string' ? ans : '').trim().split(/\s+/).filter(Boolean);
+    if (totalWords > 0 && givenWords.length < totalWords) return null;
+    const expected = (q.correctSentence || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const given = (typeof ans === 'string' ? ans : '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return expected === given;
+  }
+  if (q.type === 'MATCHING') {
+    const pairs = q.pairs || [];
+    if (!pairs.length || typeof ans !== 'object' || ans === null) return null;
+    const allFilled = pairs.every((p) => Boolean(ans[p.left]));
+    if (!allFilled) return null;
+    return pairs.every((p) => ans[p.left] === p.right);
+  }
+  return null;
+};
+
 export const HomeworkDoPage: React.FC = () => {
   const { codeOrId } = useParams<{ codeOrId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const retryIdsFromResult = (location.state as { retryIds?: string[] } | null)?.retryIds;
   const { studentName: savedName, saveStudentName } = useAuth();
   const { showToast } = useToast();
 
@@ -55,6 +98,16 @@ export const HomeworkDoPage: React.FC = () => {
   const [hasStarted, setHasStarted] = useState(false);
   const [mode, setMode] = useState<'PRACTICE' | 'EXAM'>('PRACTICE');
   const [checkedQuestions, setCheckedQuestions] = useState<Record<string, boolean>>({});
+  const [activeQuestionIds, setActiveQuestionIds] = useState<string[] | null>(
+    retryIdsFromResult && retryIdsFromResult.length > 0 ? retryIdsFromResult : null
+  );
+  const [autoNextSeconds, setAutoNextSeconds] = useState<number>(() => {
+    const raw = localStorage.getItem('engwork_auto_next_sec');
+    const parsed = raw !== null ? Number(raw) : 3;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 3;
+  });
+  const [autoNextLeft, setAutoNextLeft] = useState<number | null>(null);
+  const autoNextTimerRef = useRef<number | null>(null);
   const [studentName, setStudentName] = useState(savedName);
   const [showTheory, setShowTheory] = useState(false);
 
@@ -98,17 +151,19 @@ export const HomeworkDoPage: React.FC = () => {
 
       setAssignment(found);
 
-      const saved = localStorage.getItem(`hw_session_${found.id}`);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (parsed.studentName && !savedName) {
-            setStudentName(parsed.studentName);
+      if (!retryIdsFromResult?.length) {
+        const saved = localStorage.getItem(`hw_session_${found.id}`);
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            if (parsed.studentName && !savedName) {
+              setStudentName(parsed.studentName);
+            }
+            setAnswers(parsed.answers || {});
+            setWordReorderIndices(parsed.wordReorderIndices || {});
+          } catch {
+            // ignore
           }
-          setAnswers(parsed.answers || {});
-          setWordReorderIndices(parsed.wordReorderIndices || {});
-        } catch {
-          // ignore
         }
       }
     };
@@ -145,10 +200,98 @@ export const HomeworkDoPage: React.FC = () => {
     );
   }, [answers, wordReorderIndices, hasStarted]);
 
+  const visibleQuestions = useMemo(() => {
+    if (!assignment) return [];
+    if (!activeQuestionIds) return assignment.questions;
+    const filtered = assignment.questions.filter((q) => activeQuestionIds.includes(q.id));
+    return filtered.length > 0 ? filtered : assignment.questions;
+  }, [assignment, activeQuestionIds]);
+
   const answeredCount = useMemo(() => {
-    if (!assignment) return 0;
-    return assignment.questions.filter((q) => isQuestionAnswered(q, answers[q.id])).length;
-  }, [assignment, answers]);
+    return visibleQuestions.filter((q) => isQuestionAnswered(q, answers[q.id])).length;
+  }, [visibleQuestions, answers]);
+
+  const cancelAutoNext = () => {
+    if (autoNextTimerRef.current !== null) {
+      window.clearInterval(autoNextTimerRef.current);
+      autoNextTimerRef.current = null;
+    }
+    setAutoNextLeft(null);
+  };
+
+  const scheduleAutoNext = (currentIdx: number, totalCount: number) => {
+    cancelAutoNext();
+    if (autoNextSeconds <= 0 || currentIdx >= totalCount - 1) return;
+    let remaining = autoNextSeconds;
+    setAutoNextLeft(remaining);
+    autoNextTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        cancelAutoNext();
+        setCurrentIndex((prev) => Math.min(totalCount - 1, prev + 1));
+      } else {
+        setAutoNextLeft(remaining);
+      }
+    }, 1000);
+  };
+
+  useEffect(() => {
+    return () => cancelAutoNext();
+  }, [currentIndex, hasStarted]);
+
+  const handleUpdateAutoNextSeconds = (val: number) => {
+    const clean = Math.max(0, Math.min(30, Math.floor(val) || 0));
+    setAutoNextSeconds(clean);
+    localStorage.setItem('engwork_auto_next_sec', String(clean));
+    if (clean === 0) cancelAutoNext();
+  };
+
+  const handleRestartAll = () => {
+    cancelAutoNext();
+    setAnswers({});
+    setWordReorderIndices({});
+    setCheckedQuestions({});
+    setActiveQuestionIds(null);
+    setCurrentIndex(0);
+    setMobilePaletteOpen(false);
+    if (assignment) localStorage.removeItem(`hw_session_${assignment.id}`);
+    showToast({ message: 'Đã làm lại từ đầu', type: 'info' });
+  };
+
+  const handleRetryWrongAndUnanswered = () => {
+    if (!assignment) return;
+    cancelAutoNext();
+    const targetIds: string[] = [];
+    const nextAnswers = { ...answers };
+    const nextReorder = { ...wordReorderIndices };
+    const nextChecked = { ...checkedQuestions };
+
+    for (const q of assignment.questions) {
+      const ok = isQuestionCorrect(q, answers[q.id], q.type === 'FILL_BLANK' ? Boolean(checkedQuestions[q.id]) : true);
+      if (ok !== true) {
+        targetIds.push(q.id);
+        delete nextAnswers[q.id];
+        delete nextReorder[q.id];
+        delete nextChecked[q.id];
+      }
+    }
+
+    if (targetIds.length === 0) {
+      showToast({ message: 'Tất cả các câu đều đã đúng!', type: 'success' });
+      return;
+    }
+
+    setAnswers(nextAnswers);
+    setWordReorderIndices(nextReorder);
+    setCheckedQuestions(nextChecked);
+    setActiveQuestionIds(targetIds);
+    setCurrentIndex(0);
+    setMobilePaletteOpen(false);
+    showToast({
+      message: `Đang làm lại ${targetIds.length} câu sai & chưa làm`,
+      type: 'info',
+    });
+  };
 
   const handleStartTest = (e: React.FormEvent) => {
     e.preventDefault();
@@ -458,9 +601,9 @@ export const HomeworkDoPage: React.FC = () => {
   }
 
   // ================= STEP 2: ACTIVE TEST =================
-  const currentQ = assignment.questions[currentIndex];
-  const totalQ = assignment.questions.length;
-  const progressPercent = Math.round((answeredCount / totalQ) * 100);
+  const totalQ = visibleQuestions.length;
+  const currentQ = visibleQuestions[currentIndex] || visibleQuestions[0];
+  const progressPercent = totalQ > 0 ? Math.round((answeredCount / totalQ) * 100) : 0;
   const usedWordIndices = wordReorderIndices[currentQ.id] || [];
   const essayWordCount =
     currentQ.type === 'ESSAY' && typeof answers[currentQ.id] === 'string'
@@ -489,10 +632,45 @@ export const HomeworkDoPage: React.FC = () => {
 
   const renderPaletteGrid = (onSelect?: () => void) => (
     <div className="space-y-4">
+      {activeQuestionIds && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+          <span>Đang làm lại {totalQ} câu</span>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveQuestionIds(null);
+              setCurrentIndex(0);
+            }}
+            className="underline hover:no-underline"
+          >
+            Hiện tất cả
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-5 sm:grid-cols-6 lg:grid-cols-5 gap-2">
-        {assignment.questions.map((q, idx) => {
+        {visibleQuestions.map((q, idx) => {
           const isAns = isQuestionAnswered(q, answers[q.id]);
           const isCurrent = currentIndex === idx;
+          const correctness =
+            mode === 'PRACTICE'
+              ? isQuestionCorrect(
+                  q,
+                  answers[q.id],
+                  q.type === 'FILL_BLANK' ? Boolean(checkedQuestions[q.id]) : true
+                )
+              : null;
+
+          let btnStyle =
+            'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700';
+          if (correctness === true) {
+            btnStyle = 'bg-emerald-500 text-white shadow-sm';
+          } else if (correctness === false) {
+            btnStyle = 'bg-rose-500 text-white shadow-sm';
+          } else if (isAns) {
+            btnStyle = 'bg-blue-600 text-white shadow-sm';
+          }
+
           return (
             <button
               key={q.id || idx}
@@ -501,16 +679,33 @@ export const HomeworkDoPage: React.FC = () => {
                 setCurrentIndex(idx);
                 onSelect?.();
               }}
-              className={`h-11 rounded-xl text-xs font-extrabold transition ${
-                isAns
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700'
-              } ${isCurrent ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-slate-900 scale-105' : ''}`}
+              className={`h-11 rounded-xl text-xs font-extrabold transition ${btnStyle} ${
+                isCurrent ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-slate-900 scale-105' : ''
+              }`}
             >
               {idx + 1}
             </button>
           );
         })}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={handleRestartAll}
+          className="py-2.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center justify-center gap-1 transition"
+        >
+          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          <span>Làm lại từ đầu</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleRetryWrongAndUnanswered}
+          className="py-2.5 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold text-[11px] flex items-center justify-center gap-1 transition"
+        >
+          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          <span>Câu sai &amp; chưa làm</span>
+        </button>
       </div>
 
       <button
@@ -554,6 +749,22 @@ export const HomeworkDoPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <label
+              title="Thời gian tự chuyển sang câu tiếp theo (0 = tắt)"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+            >
+              <span className="hidden sm:inline">Tự chuyển:</span>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                value={autoNextSeconds}
+                onChange={(e) => handleUpdateAutoNextSeconds(Number(e.target.value))}
+                className="w-9 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 rounded-md px-1 py-0.5 text-center font-mono font-extrabold text-slate-900 dark:text-white focus:outline-none"
+              />
+              <span>s</span>
+            </label>
+
             {timeLeftSeconds !== null && (
               <div
                 className={`px-3 py-1.5 rounded-xl font-mono font-extrabold text-xs sm:text-sm flex items-center gap-1.5 border ${
@@ -596,6 +807,18 @@ export const HomeworkDoPage: React.FC = () => {
                   Câu {currentIndex + 1}/{totalQ}
                 </span>
                 <QuestionTypeBadge type={currentQ.type} compact />
+                {autoNextLeft !== null && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
+                    <span>Chuyển câu sau {autoNextLeft}s</span>
+                    <button
+                      type="button"
+                      onClick={cancelAutoNext}
+                      className="underline hover:no-underline text-rose-600 dark:text-rose-400"
+                    >
+                      Hủy
+                    </button>
+                  </span>
+                )}
               </div>
               <span className="text-xs font-bold text-slate-400">{currentQ.points || 1} điểm</span>
             </div>
@@ -639,7 +862,10 @@ export const HomeworkDoPage: React.FC = () => {
                     <button
                       key={optIdx}
                       type="button"
-                      onClick={() => setAnswers((prev) => ({ ...prev, [currentQ.id]: optIdx }))}
+                      onClick={() => {
+                        setAnswers((prev) => ({ ...prev, [currentQ.id]: optIdx }));
+                        scheduleAutoNext(currentIndex, totalQ);
+                      }}
                       className={`w-full min-h-[54px] p-3.5 sm:p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition active:scale-[0.99] ${cardCls}`}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
@@ -675,13 +901,13 @@ export const HomeworkDoPage: React.FC = () => {
                     )}
                     <div className="space-y-0.5">
                       <p>
-                        {answers[currentQ.id] === currentQ.correctOptionIndex
-                          ? 'Chính xác!'
-                          : `Chưa đúng. Đáp án đúng là ${String.fromCharCode(65 + (currentQ.correctOptionIndex || 0))}.`}
+                        Giải thích:{' '}
+                        <span className="font-normal">
+                          {currentQ.explanation
+                            ? currentQ.explanation
+                            : `Đáp án đúng là ${String.fromCharCode(65 + (currentQ.correctOptionIndex || 0))}.`}
+                        </span>
                       </p>
-                      {currentQ.explanation && (
-                        <p className="font-normal opacity-90">{currentQ.explanation}</p>
-                      )}
                     </div>
                   </div>
                 )}
@@ -726,15 +952,17 @@ export const HomeworkDoPage: React.FC = () => {
                     <button
                       key={optIdx}
                       type="button"
-                      onClick={() =>
-                        setAnswers((prev) => {
-                          const cur: number[] = Array.isArray(prev[currentQ.id]) ? prev[currentQ.id] : [];
-                          const next = cur.includes(optIdx)
-                            ? cur.filter((x) => x !== optIdx)
-                            : [...cur, optIdx].sort((a, b) => a - b);
-                          return { ...prev, [currentQ.id]: next };
-                        })
-                      }
+                      onClick={() => {
+                        const cur: number[] = Array.isArray(answers[currentQ.id]) ? answers[currentQ.id] : [];
+                        const next = cur.includes(optIdx)
+                          ? cur.filter((x) => x !== optIdx)
+                          : [...cur, optIdx].sort((a, b) => a - b);
+                        setAnswers((prev) => ({ ...prev, [currentQ.id]: next }));
+                        const expected = [...(currentQ.correctOptionIndices || [])].sort((a, b) => a - b);
+                        if (expected.length > 0 && next.length === expected.length && expected.every((v, i) => v === next[i])) {
+                          scheduleAutoNext(currentIndex, totalQ);
+                        }
+                      }}
                       className={`w-full min-h-[54px] p-3.5 sm:p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition active:scale-[0.99] ${cardCls}`}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
@@ -776,13 +1004,13 @@ export const HomeworkDoPage: React.FC = () => {
                       )}
                       <div>
                         <p>
-                          {isExact
-                            ? 'Chính xác tất cả các đáp án!'
-                            : wrongPicked
-                            ? `Có lựa chọn chưa đúng. Đáp án đúng gồm: ${expected.map((i) => String.fromCharCode(65 + i)).join(', ')}`
-                            : `Đúng rồi! Còn thiếu ${expected.length - given.length} đáp án đúng nữa.`}
+                          Giải thích:{' '}
+                          <span className="font-normal">
+                            {currentQ.explanation
+                              ? currentQ.explanation
+                              : `Đáp án đúng gồm: ${expected.map((i) => String.fromCharCode(65 + i)).join(', ')}`}
+                          </span>
                         </p>
-                        {currentQ.explanation && <p className="font-normal opacity-90 mt-0.5">{currentQ.explanation}</p>}
                       </div>
                     </div>
                   );
@@ -814,7 +1042,10 @@ export const HomeworkDoPage: React.FC = () => {
                   {mode === 'PRACTICE' && (
                     <button
                       type="button"
-                      onClick={() => setCheckedQuestions((prev) => ({ ...prev, [currentQ.id]: true }))}
+                      onClick={() => {
+                        setCheckedQuestions((prev) => ({ ...prev, [currentQ.id]: true }));
+                        scheduleAutoNext(currentIndex, totalQ);
+                      }}
                       className="px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shrink-0"
                     >
                       Kiểm tra
@@ -835,8 +1066,14 @@ export const HomeworkDoPage: React.FC = () => {
                     >
                       {isOk ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
                       <div>
-                        <p>{isOk ? 'Chính xác!' : `Chưa đúng. Đáp án: ${(currentQ.acceptedAnswers || []).join(' / ')}`}</p>
-                        {currentQ.explanation && <p className="font-normal opacity-90 mt-0.5">{currentQ.explanation}</p>}
+                        <p>
+                          Giải thích:{' '}
+                          <span className="font-normal">
+                            {currentQ.explanation
+                              ? currentQ.explanation
+                              : `Đáp án: ${(currentQ.acceptedAnswers || []).join(' / ')}`}
+                          </span>
+                        </p>
                       </div>
                     </div>
                   );
@@ -909,6 +1146,9 @@ export const HomeworkDoPage: React.FC = () => {
                             .join(' ');
                           setWordReorderIndices((prev) => ({ ...prev, [currentQ.id]: nextIndices }));
                           setAnswers((prev) => ({ ...prev, [currentQ.id]: nextSentence }));
+                          if (nextIndices.length === (currentQ.words || []).length) {
+                            scheduleAutoNext(currentIndex, totalQ);
+                          }
                         }}
                         className={`px-4 py-2.5 rounded-xl font-bold text-sm border transition ${
                           isUsed
@@ -946,8 +1186,12 @@ export const HomeworkDoPage: React.FC = () => {
                           <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                         )}
                         <div>
-                          <p>{isOk ? 'Chính xác!' : `Chưa đúng. Đáp án: ${currentQ.correctSentence}`}</p>
-                          {currentQ.explanation && <p className="font-normal opacity-90 mt-0.5">{currentQ.explanation}</p>}
+                          <p>
+                            Giải thích:{' '}
+                            <span className="font-normal">
+                              {currentQ.explanation ? currentQ.explanation : `Đáp án: ${currentQ.correctSentence}`}
+                            </span>
+                          </p>
                         </div>
                       </div>
                     );
@@ -1030,12 +1274,13 @@ export const HomeworkDoPage: React.FC = () => {
                       <button
                         key={opt.label}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setAnswers((prev) => ({
                             ...prev,
                             [currentQ.id]: { ...(prev[currentQ.id] || {}), option: opt.label },
-                          }))
-                        }
+                          }));
+                          scheduleAutoNext(currentIndex, totalQ);
+                        }}
                         className={`p-3 rounded-xl border font-bold text-xs sm:text-sm transition ${btnCls}`}
                       >
                         ({opt.label}) {opt.text}
@@ -1059,11 +1304,13 @@ export const HomeworkDoPage: React.FC = () => {
                     )}
                     <div>
                       <p>
-                        {(answers[currentQ.id] || {}).option === currentQ.correctOption
-                          ? `Chính xác! Sửa thành "${currentQ.correction || ''}"`
-                          : `Chưa đúng. Lỗi ở (${currentQ.correctOption}) -> sửa thành "${currentQ.correction || ''}"`}
+                        Giải thích:{' '}
+                        <span className="font-normal">
+                          {currentQ.explanation
+                            ? currentQ.explanation
+                            : `Lỗi ở (${currentQ.correctOption}) -> sửa thành "${currentQ.correction || ''}"`}
+                        </span>
                       </p>
-                      {currentQ.explanation && <p className="font-normal opacity-90 mt-0.5">{currentQ.explanation}</p>}
                     </div>
                   </div>
                 )}

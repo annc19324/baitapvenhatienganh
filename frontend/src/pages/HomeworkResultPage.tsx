@@ -70,10 +70,15 @@ export const HomeworkResultPage: React.FC = () => {
   };
 
   let correctCount = 0;
+  const wrongQuestionIds: string[] = [];
   assignment.questions.forEach((q) => {
     const earned = submission.scores[q.id] || 0;
     const max = q.points || 1;
-    if (earned >= max * 0.7) correctCount++;
+    if (earned >= max * 0.7) {
+      correctCount++;
+    } else {
+      wrongQuestionIds.push(q.id);
+    }
   });
 
   const strokeColor =
@@ -109,14 +114,30 @@ export const HomeworkResultPage: React.FC = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigate(`/homework/do/${assignment.code}`)}
-          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-glow-blue transition"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Làm lại</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {wrongQuestionIds.length > 0 && wrongQuestionIds.length < assignment.questions.length && (
+            <button
+              type="button"
+              onClick={() =>
+                navigate(`/homework/do/${assignment.code}`, {
+                  state: { retryIds: wrongQuestionIds },
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Làm lại câu sai ({wrongQuestionIds.length})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate(`/homework/do/${assignment.code}`)}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-glow-blue transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Làm lại tất cả</span>
+          </button>
+        </div>
       </div>
 
       {/* Score Summary Card */}

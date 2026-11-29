@@ -9,28 +9,31 @@
  * *B. Option text        ← asterisk marks correct answer(s)
  * C. Option text
  * D. Option text
+ * [Giải thích đáp án]    ← optional explanation in square brackets [...]
  * (blank line separates questions)
  *
  * ── Fill-in-the-blank ───────────────────────────────────────────
  * [ĐIỀN] She [has worked] here for [five] years.
- * (words in [] are the accepted answers; they're hidden from the student)
+ * [Giải thích đáp án]    ← optional explanation on next line in [...]
  *
  * ── Matching ────────────────────────────────────────────────────
  * [NỐI]
  * Give up :: Từ bỏ
  * Break down :: Hỏng hóc
+ * [Giải thích]
  *
  * ── Word Reorder ────────────────────────────────────────────────
  * [SẮP XẾP] English is spoken globally.
- * (The sentence is auto-shuffled for the student)
+ * [Giải thích]
  *
  * ── Error Correction ────────────────────────────────────────────
  * [SỬA LỖI] She (A)don't (B)like (C)apples (D)very much.
  * ĐÁP ÁN: A -> doesn't
+ * [Giải thích]
  *
  * ── Essay ───────────────────────────────────────────────────────
  * [TỰ LUẬN] Write about your hobby. (tối thiểu: 40 tối đa: 100)
- * (or min:40 max:100 in English)
+ * [Giải thích / gợi ý]
  */
 
 import type { HomeworkQuestion } from '../types/homework';
@@ -42,11 +45,51 @@ function newId(): string {
 
 type ParsedQuestion = HomeworkQuestion;
 
+const COMMAND_TAG_RE = /^\[(?:ĐIỀN|DIEN|FILL|NỐI|NOI|MATCH|SẮP XẾP|SAP XEP|REORDER|SỬA LỖI|SUA LOI|ERROR|TỰ LUẬN|TU LUAN|ESSAY)\]/i;
+
+/**
+ * Extracts standalone `[explanation]` lines from `lines` (leaving command tags intact).
+ * If `allowTrailingInline` is true, also extracts a trailing `[...]` on the last content line.
+ */
+function extractExplanation(
+  lines: string[],
+  allowTrailingInline = true
+): { cleanLines: string[]; explanation: string } {
+  const explanations: string[] = [];
+  const remaining: string[] = [];
+
+  for (const line of lines) {
+    if (COMMAND_TAG_RE.test(line)) {
+      remaining.push(line);
+      continue;
+    }
+    const standalone = line.match(/^\[([^\]]+)\]$/);
+    if (standalone) {
+      explanations.push(standalone[1].trim());
+      continue;
+    }
+    remaining.push(line);
+  }
+
+  if (allowTrailingInline && remaining.length > 0) {
+    const lastIdx = remaining.length - 1;
+    const trailing = remaining[lastIdx].match(/\s*\[([^\]]+)\]\s*$/);
+    if (trailing && !COMMAND_TAG_RE.test(trailing[0].trim())) {
+      explanations.push(trailing[1].trim());
+      remaining[lastIdx] = remaining[lastIdx].slice(0, trailing.index).trim();
+    }
+  }
+
+  return {
+    cleanLines: remaining.filter(Boolean),
+    explanation: explanations.join(' ').trim(),
+  };
+}
+
 /** Main entry point */
 export function parseQuickPaste(raw: string): ParsedQuestion[] {
   const questions: ParsedQuestion[] = [];
 
-  // Split by one or more blank lines
   const blocks = raw
     .replace(/\r\n/g, '\n')
     .split(/\n{2,}/)
@@ -60,18 +103,23 @@ export function parseQuickPaste(raw: string): ParsedQuestion[] {
     const firstUpper = lines[0].toUpperCase();
 
     if (firstUpper.startsWith('[ĐIỀN]') || firstUpper.startsWith('[DIEN]') || firstUpper.startsWith('[FILL]')) {
-      questions.push(parseFillBlank(lines));
+      const { cleanLines, explanation } = extractExplanation(lines, false);
+      questions.push(parseFillBlank(cleanLines, explanation));
     } else if (firstUpper.startsWith('[NỐI]') || firstUpper.startsWith('[NOI]') || firstUpper.startsWith('[MATCH]')) {
-      questions.push(parseMatching(lines));
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      questions.push(parseMatching(cleanLines, explanation));
     } else if (firstUpper.startsWith('[SẮP XẾP]') || firstUpper.startsWith('[SAP XEP]') || firstUpper.startsWith('[REORDER]')) {
-      questions.push(parseWordReorder(lines));
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      questions.push(parseWordReorder(cleanLines, explanation));
     } else if (firstUpper.startsWith('[SỬA LỖI]') || firstUpper.startsWith('[SUA LOI]') || firstUpper.startsWith('[ERROR]')) {
-      questions.push(parseErrorCorrection(lines));
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      questions.push(parseErrorCorrection(cleanLines, explanation));
     } else if (firstUpper.startsWith('[TỰ LUẬN]') || firstUpper.startsWith('[TU LUAN]') || firstUpper.startsWith('[ESSAY]')) {
-      questions.push(parseEssay(lines));
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      questions.push(parseEssay(cleanLines, explanation));
     } else {
-      // Default: MCQ / Multi-select
-      const mcq = parseMcq(lines);
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      const mcq = parseMcq(cleanLines, explanation);
       if (mcq) questions.push(mcq);
     }
   }
@@ -81,8 +129,8 @@ export function parseQuickPaste(raw: string): ParsedQuestion[] {
 
 // ─── MCQ ──────────────────────────────────────────────────────────────────
 
-function parseMcq(lines: string[]): ParsedQuestion | null {
-  // First line = prompt (may start with "Câu N:" or "Đề bài câu N:")
+function parseMcq(lines: string[], explanation: string): ParsedQuestion | null {
+  if (!lines.length) return null;
   let promptLine = lines[0];
   promptLine = promptLine.replace(/^(đề bài\s+)?câu\s+\d+\s*[:.]\s*/i, '').trim();
 
@@ -92,7 +140,6 @@ function parseMcq(lines: string[]): ParsedQuestion | null {
   for (let i = 1; i < lines.length; i++) {
     const raw = lines[i];
     const isCorrect = raw.startsWith('*');
-    // Strip leading * then option label like "A.", "A)", "A "
     const cleaned = raw.replace(/^\*/, '').replace(/^[A-Za-z][.)]\s*/, '').trim();
     if (!cleaned) continue;
     if (isCorrect) correctIndices.push(options.length);
@@ -111,8 +158,8 @@ function parseMcq(lines: string[]): ParsedQuestion | null {
       options,
       correctOptionIndices: correctIndices,
       points: 1,
-      explanation: '',
-    } as any;
+      explanation,
+    };
   }
 
   return {
@@ -122,19 +169,18 @@ function parseMcq(lines: string[]): ParsedQuestion | null {
     options,
     correctOptionIndex: correctIndices[0] ?? 0,
     points: 1,
-    explanation: '',
+    explanation,
   };
 }
 
 // ─── Fill-blank ───────────────────────────────────────────────────────────
 
-function parseFillBlank(lines: string[]): ParsedQuestion {
-  // First line contains the sentence with [answer] markers
-  const raw = lines[0].replace(/^\[(?:ĐIỀN|DIEN|FILL)\]\s*/i, '');
+function parseFillBlank(lines: string[], explanation: string): ParsedQuestion {
+  const raw = (lines[0] || '').replace(/^\[(?:ĐIỀN|DIEN|FILL)\]\s*/i, '');
   const acceptedAnswers: string[] = [];
   const sentenceWithBlanks = raw.replace(/\[([^\]]+)\]/g, (_: string, ans: string) => {
     acceptedAnswers.push(ans.trim());
-    return `[${ans.trim()}]`; // keep the marker
+    return `[${ans.trim()}]`;
   });
   return {
     id: newId(),
@@ -143,13 +189,13 @@ function parseFillBlank(lines: string[]): ParsedQuestion {
     sentenceWithBlanks,
     acceptedAnswers,
     points: 1,
-    explanation: '',
+    explanation,
   };
 }
 
 // ─── Matching ─────────────────────────────────────────────────────────────
 
-function parseMatching(lines: string[]): ParsedQuestion {
+function parseMatching(lines: string[], explanation: string): ParsedQuestion {
   const pairs: { left: string; right: string }[] = [];
   for (let i = 1; i < lines.length; i++) {
     const parts = lines[i].split('::');
@@ -163,16 +209,15 @@ function parseMatching(lines: string[]): ParsedQuestion {
     prompt: 'Nối cột A với cột B.',
     pairs,
     points: 1,
-    explanation: '',
+    explanation,
   };
 }
 
 // ─── Word Reorder ─────────────────────────────────────────────────────────
 
-function parseWordReorder(lines: string[]): ParsedQuestion {
-  const sentence = lines[0].replace(/^\[(?:SẮP XẾP|SAP XEP|REORDER)\]\s*/i, '');
+function parseWordReorder(lines: string[], explanation: string): ParsedQuestion {
+  const sentence = (lines[0] || '').replace(/^\[(?:SẮP XẾP|SAP XEP|REORDER)\]\s*/i, '');
   const words = sentence.split(/\s+/).filter(Boolean);
-  // Shuffle words for display (Fisher-Yates)
   const shuffled = [...words];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -185,15 +230,14 @@ function parseWordReorder(lines: string[]): ParsedQuestion {
     words: shuffled,
     correctSentence: sentence,
     points: 1,
-    explanation: '',
+    explanation,
   };
 }
 
 // ─── Error Correction ─────────────────────────────────────────────────────
 
-function parseErrorCorrection(lines: string[]): ParsedQuestion {
-  const sentenceLine = lines[0].replace(/^\[(?:SỬA LỖI|SUA LOI|ERROR)\]\s*/i, '');
-  // Parse "(A)word (B)word ..." → errorOptions
+function parseErrorCorrection(lines: string[], explanation: string): ParsedQuestion {
+  const sentenceLine = (lines[0] || '').replace(/^\[(?:SỬA LỖI|SUA LOI|ERROR)\]\s*/i, '');
   const errorOptions: { label: 'A' | 'B' | 'C' | 'D'; text: string }[] = [];
   const optionRegex = /\(([A-D])\)(\S+)/g;
   let m: RegExpExecArray | null;
@@ -203,7 +247,6 @@ function parseErrorCorrection(lines: string[]): ParsedQuestion {
 
   let correctOption: 'A' | 'B' | 'C' | 'D' | undefined;
   let correction = '';
-  // Look for "ĐÁP ÁN: A -> word" or "ANSWER: A -> word"
   for (let i = 1; i < lines.length; i++) {
     const answerMatch = lines[i].match(/(?:ĐÁP ÁN|ANSWER)\s*:\s*([A-D])\s*->\s*(.+)/i);
     if (answerMatch) {
@@ -221,17 +264,16 @@ function parseErrorCorrection(lines: string[]): ParsedQuestion {
     correctOption,
     correction,
     points: 1,
-    explanation: '',
+    explanation,
   };
 }
 
 // ─── Essay ────────────────────────────────────────────────────────────────
 
-function parseEssay(lines: string[]): ParsedQuestion {
-  let promptText = lines[0].replace(/^\[(?:TỰ LUẬN|TU LUAN|ESSAY)\]\s*/i, '');
+function parseEssay(lines: string[], explanation: string): ParsedQuestion {
+  let promptText = (lines[0] || '').replace(/^\[(?:TỰ LUẬN|TU LUAN|ESSAY)\]\s*/i, '');
   let minWords = 40;
   let maxWords = 200;
-  // Extract "(tối thiểu: 40 tối đa: 100)" or "(min:40 max:100)"
   const minMaxMatch = promptText.match(/\((?:tối thiểu|min)\s*:\s*(\d+)\s*(?:tối đa|max)\s*:\s*(\d+)\)/i);
   if (minMaxMatch) {
     minWords = parseInt(minMaxMatch[1], 10);
@@ -245,6 +287,6 @@ function parseEssay(lines: string[]): ParsedQuestion {
     minWords,
     maxWords,
     points: 2,
-    explanation: '',
+    explanation,
   };
 }
