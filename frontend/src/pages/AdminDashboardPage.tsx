@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   ShieldCheck,
   Users,
@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Save,
   X,
+  History,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -33,10 +34,52 @@ import { HomeworkAssignment, HomeworkSubmission, EducationLevelId } from '../typ
 import { EDUCATION_LEVELS, EducationLevelBadge } from '../components/EducationLevelBadge';
 import { AppearanceManager } from '../components/AppearanceManager';
 
-type AdminTab = 'students' | 'submissions' | 'assignments' | 'appearance';
+type AdminTab = 'attempts' | 'students' | 'submissions' | 'assignments' | 'appearance';
+const VALID_ADMIN_TABS: AdminTab[] = ['attempts', 'students', 'submissions', 'assignments', 'appearance'];
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Vừa xong';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} phút trước`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  const days = Math.floor(hours / 24);
+  return `${days} ngày trước`;
+}
+
+function formatDuration(seconds: number): string {
+  if (!seconds || seconds <= 0) return '0s';
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m === 0 ? `${s}s` : `${m}p ${s}s`;
+}
+
+function formatStudentAnswerPreview(ans: any, options?: string[]): string {
+  if (ans === undefined || ans === null || ans === '') return '(Chưa trả lời)';
+  if (typeof ans === 'number' && options && options[ans] !== undefined) {
+    return `${String.fromCharCode(65 + ans)}. ${options[ans]}`;
+  }
+  if (Array.isArray(ans)) {
+    return ans
+      .map((i) => (typeof i === 'number' && options?.[i] ? `${String.fromCharCode(65 + i)}. ${options[i]}` : String(i)))
+      .join(', ');
+  }
+  if (typeof ans === 'object') {
+    if ('option' in ans) return `${ans.option}${ans.correction ? ` -> ${ans.correction}` : ''}`;
+    return Object.entries(ans)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(' | ');
+  }
+  return String(ans);
+}
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { tab: routeTab } = useParams<{ tab?: string }>();
+  const activeTab: AdminTab = VALID_ADMIN_TABS.includes(routeTab as AdminTab)
+    ? (routeTab as AdminTab)
+    : 'attempts';
   const { isAdmin, adminUsername, loginAdmin, logoutAdmin } = useAuth();
   const { showToast, copyAndNotify } = useToast();
 
@@ -46,10 +89,10 @@ export const AdminDashboardPage: React.FC = () => {
   const [loginErr, setLoginErr] = useState('');
 
   // Dashboard state
-  const [activeTab, setActiveTab] = useState<AdminTab>('students');
   const [assignments, setAssignments] = useState<HomeworkAssignment[]>([]);
   const [submissions, setSubmissions] = useState<HomeworkSubmission[]>([]);
   const [studentSummaries, setStudentSummaries] = useState<StudentSummary[]>([]);
+  const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -484,26 +527,30 @@ export const AdminDashboardPage: React.FC = () => {
         <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-2xl overflow-x-auto no-scrollbar">
           {(
             [
+              { id: 'attempts', label: `Lượt làm bài (${submissions.length})`, icon: History },
               { id: 'students', label: `Học sinh (${studentSummaries.length})` },
               { id: 'submissions', label: `Điểm thi (${submissions.length})` },
               { id: 'assignments', label: `Bài tập (${assignments.length})` },
               { id: 'appearance', label: 'Logo & Giao diện', icon: Palette },
             ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
-                activeTab === t.id
-                  ? 'bg-white dark:bg-slate-900 text-brand shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {'icon' in t && <Palette className="w-3.5 h-3.5" />}
-              <span>{t.label}</span>
-            </button>
-          ))}
+          ).map((t) => {
+            const TabIcon = 'icon' in t ? t.icon : null;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => navigate(`/admin/${t.id}`)}
+                className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
+                  activeTab === t.id
+                    ? 'bg-white dark:bg-slate-900 text-brand shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {TabIcon && <TabIcon className="w-3.5 h-3.5" />}
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {activeTab !== 'appearance' && (
@@ -519,7 +566,7 @@ export const AdminDashboardPage: React.FC = () => {
               />
             </div>
 
-            {activeTab === 'submissions' && (
+            {(activeTab === 'submissions' || activeTab === 'attempts') && (
               <select
                 value={selectedAssignmentId}
                 onChange={(e) => setSelectedAssignmentId(e.target.value)}
@@ -562,6 +609,167 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* ================= TAB 0: ATTEMPTS (LƯỢT LÀM BÀI MỚI NHẤT) ================= */}
+      {activeTab === 'attempts' && (
+        <div className="space-y-3">
+          {filteredSubmissions.length === 0 ? (
+            <div className="surface-card rounded-3xl py-12 px-6 text-center text-sm text-slate-500">
+              Chưa có lượt làm bài nào.
+            </div>
+          ) : (
+            filteredSubmissions.map((sub, idx) => {
+              const isOpen = expandedAttemptId === sub.id;
+              const matchedAssign = assignments.find((a) => a.id === sub.assignmentId);
+              const isLatest = idx === 0 && !searchQuery && selectedAssignmentId === 'ALL';
+
+              return (
+                <div key={sub.id} className="surface-card rounded-2xl overflow-hidden">
+                  <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                        <History className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                            {sub.studentName}
+                          </h3>
+                          {isLatest && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300 text-[10px] font-extrabold uppercase">
+                              Mới nhất
+                            </span>
+                          )}
+                          <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                            {formatRelativeTime(sub.submittedAt)}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-semibold mt-0.5 truncate">
+                          <span className="font-mono text-brand mr-1.5">{sub.assignmentCode}</span>
+                          {sub.assignmentTitle}
+                        </p>
+
+                        <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-1 flex-wrap">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            Thời gian làm: <strong>{formatDuration(sub.timeSpentSeconds)}</strong>
+                          </span>
+                          <span>•</span>
+                          <span>Nộp lúc: {new Date(sub.submittedAt).toLocaleString('vi-VN')}</span>
+                          {matchedAssign && (
+                            <>
+                              <span>•</span>
+                              <span>{matchedAssign.questions.length} câu hỏi</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
+                      <span
+                        className={`px-3 py-1 rounded-xl font-extrabold text-xs ${
+                          sub.percentage >= 80
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                            : sub.percentage >= 50
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                            : 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                        }`}
+                      >
+                        {sub.totalScore}/{sub.maxTotalScore}đ ({sub.percentage}%)
+                      </span>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedAttemptId(isOpen ? null : sub.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 hover:text-brand"
+                        >
+                          <span>Chi tiết</span>
+                          {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/homework/result/${sub.id}`)}
+                          title="Mở trang kết quả đầy đủ"
+                          className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-brand"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditSubmission(sub)}
+                          title="Sửa điểm / tên"
+                          className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-brand"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSubmission(sub.id, sub.studentName)}
+                          title="Xóa lượt làm bài"
+                          className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-2.5">
+                      {!matchedAssign ? (
+                        <p className="text-xs text-slate-500">
+                          Bài tập gốc đã bị xóa hoặc đây là lượt nhập điểm thủ công.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {matchedAssign.questions.map((q, qIdx) => {
+                            const ans = sub.answers?.[q.id];
+                            const earned = sub.scores?.[q.id] ?? 0;
+                            const max = q.points || 1;
+                            const isFull = earned >= max;
+                            return (
+                              <div
+                                key={q.id || qIdx}
+                                className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="font-bold text-slate-800 dark:text-slate-100">
+                                    Câu {qIdx + 1}: {q.prompt}
+                                  </p>
+                                  <p className="text-slate-500">
+                                    Đã chọn:{' '}
+                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                      {formatStudentAnswerPreview(ans, q.options)}
+                                    </span>
+                                  </p>
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md font-extrabold shrink-0 self-start sm:self-center ${
+                                    isFull
+                                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                      : earned > 0
+                                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                                  }`}
+                                >
+                                  +{earned}/{max}đ
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
 
       {/* ================= TAB 1: STUDENTS ================= */}
       {activeTab === 'students' && (

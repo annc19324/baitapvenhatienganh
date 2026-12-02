@@ -17,7 +17,8 @@ export const AppRoutes: React.FC = () => {
         <Route path="/homework/edit/:id" element={<HomeworkCreatePage />} />
         <Route path="/homework/do/:codeOrId" element={<HomeworkDoPage />} />
         <Route path="/homework/result/:submissionId" element={<HomeworkResultPage />} />
-        <Route path="/admin" element={<AdminDashboardPage />} />
+        <Route path="/admin" element={<Navigate to="/admin/attempts" replace />} />
+        <Route path="/admin/:tab" element={<AdminDashboardPage />} />
         <Route path="*" element={<Navigate to="/homework" replace />} />
       </Routes>
     </AppShell>
