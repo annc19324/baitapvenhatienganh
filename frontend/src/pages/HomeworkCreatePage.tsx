@@ -39,6 +39,7 @@ const CREATABLE_TYPES: HomeworkQuestionType[] = [
   'MATCHING',
   'ERROR_CORRECTION',
   'PRONUNCIATION',
+  'VOCABULARY',
   'ESSAY',
 ];
 
@@ -232,6 +233,13 @@ export const HomeworkCreatePage: React.FC = () => {
       newQ.prompt = 'Write a short paragraph (50 - 80 words) about your favorite hobby.';
       newQ.minWords = 40;
       newQ.maxWords = 100;
+      newQ.points = 2;
+    } else if (type === 'VOCABULARY') {
+      newQ.prompt = 'Nghe, phát âm và ôn tập các từ mới sau:';
+      newQ.vocabItems = [
+        { word: 'environment', phonetic: '/ɪnˈvaɪrənmənt/', meaning: 'môi trường' },
+        { word: 'knowledge', phonetic: '/ˈnɒlɪdʒ/', meaning: 'kiến thức' },
+      ];
       newQ.points = 2;
     }
 
@@ -693,6 +701,12 @@ Break down :: Hỏng hóc`}</pre>
                     <p className="font-semibold mb-1">Tự luận:</p>
                     <pre className="font-mono bg-blue-100/60 dark:bg-blue-900/40 rounded p-2 text-[10px] leading-relaxed whitespace-pre-wrap">{`[TỰ LUẬN] Write about your hobby. (tối thiểu: 40 tối đa: 100)`}</pre>
                   </div>
+                  <div>
+                    <p className="font-semibold mb-1">Ôn từ mới (Từ :: Phiên âm :: Nghĩa):</p>
+                    <pre className="font-mono bg-blue-100/60 dark:bg-blue-900/40 rounded p-2 text-[10px] leading-relaxed whitespace-pre-wrap">{`[TỪ MỚI]
+environment :: /ɪnˈvaɪrənmənt/ :: môi trường
+knowledge :: /ˈnɒlɪdʒ/ :: kiến thức`}</pre>
+                  </div>
                 </div>
               </div>
             </div>
@@ -939,6 +953,87 @@ Break down :: Hỏng hóc`}</pre>
                     }}
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-base sm:text-sm font-semibold"
                   />
+                </div>
+              )}
+
+              {q.type === 'VOCABULARY' && q.vocabItems && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-500">
+                      Danh sách từ mới (Tiếng Anh • Phiên âm • Tiếng Việt)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateQuestion(idx, (cur) => ({
+                          ...cur,
+                          vocabItems: [...(cur.vocabItems || []), { word: '', phonetic: '', meaning: '' }],
+                        }))
+                      }
+                      className="text-xs font-bold text-brand hover:underline flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Thêm từ
+                    </button>
+                  </div>
+                  {q.vocabItems.map((item, vIdx) => (
+                    <div key={vIdx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Từ tiếng Anh (VD: environment)"
+                        value={item.word}
+                        onChange={(e) =>
+                          updateQuestion(idx, (cur) => {
+                            const items = [...(cur.vocabItems || [])];
+                            items[vIdx] = { ...items[vIdx], word: e.target.value };
+                            return { ...cur, vocabItems: items };
+                          })
+                        }
+                        className="sm:col-span-4 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Phiên âm (VD: /ɪnˈvaɪrənmənt/)"
+                        value={item.phonetic || ''}
+                        onChange={(e) =>
+                          updateQuestion(idx, (cur) => {
+                            const items = [...(cur.vocabItems || [])];
+                            items[vIdx] = { ...items[vIdx], phonetic: e.target.value };
+                            return { ...cur, vocabItems: items };
+                          })
+                        }
+                        className="sm:col-span-4 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs"
+                      />
+                      <div className="sm:col-span-4 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder="Nghĩa tiếng Việt"
+                          value={item.meaning}
+                          onChange={(e) =>
+                            updateQuestion(idx, (cur) => {
+                              const items = [...(cur.vocabItems || [])];
+                              items[vIdx] = { ...items[vIdx], meaning: e.target.value };
+                              return { ...cur, vocabItems: items };
+                            })
+                          }
+                          className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                        />
+                        {q.vocabItems && q.vocabItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateQuestion(idx, (cur) => ({
+                                ...cur,
+                                vocabItems: cur.vocabItems?.filter((_, i) => i !== vIdx),
+                              }))
+                            }
+                            className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 

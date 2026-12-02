@@ -289,6 +289,39 @@ export const HomeworkResultPage: React.FC = () => {
                 </div>
               )}
 
+              {q.type === 'VOCABULARY' && q.vocabItems && (
+                <div className="space-y-1.5">
+                  {q.vocabItems.map((item, vIdx) => {
+                    const st = (studentAns || {})[vIdx] as { practiced?: boolean; spoken?: string; correct?: boolean } | undefined;
+                    return (
+                      <div
+                        key={vIdx}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <strong className="text-slate-900 dark:text-white">{item.word}</strong>
+                          {item.phonetic && (
+                            <span className="font-mono text-indigo-600 dark:text-indigo-300 ml-2">{item.phonetic}</span>
+                          )}
+                          <span className="text-slate-500 ml-2">— {item.meaning}</span>
+                        </div>
+                        <span
+                          className={`font-bold px-2 py-0.5 rounded-md ${
+                            st?.correct
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                              : st?.practiced
+                              ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                              : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {st?.correct ? 'Phát âm chuẩn' : st?.practiced ? 'Đã nghe ôn' : 'Chưa ôn'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {q.type === 'FILL_BLANK' && (
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs sm:text-sm space-y-1">
                   <p>

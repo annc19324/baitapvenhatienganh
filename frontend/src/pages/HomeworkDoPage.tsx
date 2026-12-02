@@ -20,6 +20,11 @@ import {
   Check,
   FileDown,
   FileText,
+  Volume2,
+  Mic,
+  MicOff,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { HomeworkStorageService } from '../services/homeworkStorage';
 import { exportAssignmentToPdf, exportAssignmentToWord } from '../services/homeworkExport';
@@ -44,6 +49,9 @@ const isQuestionAnswered = (q: HomeworkQuestion, ans: any): boolean => {
   }
   if (q.type === 'READING_COMPREHENSION') {
     return typeof ans === 'object' && Object.values(ans).some((v) => v !== undefined && v !== '');
+  }
+  if (q.type === 'VOCABULARY') {
+    return typeof ans === 'object' && Object.values(ans).some((v: any) => Boolean(v?.practiced || v?.correct));
   }
   return true;
 };
@@ -86,6 +94,12 @@ const isQuestionCorrect = (
     if (!allFilled) return null;
     return pairs.every((p) => ans[p.left] === p.right);
   }
+  if (q.type === 'VOCABULARY') {
+    const items = q.vocabItems || [];
+    if (!items.length || typeof ans !== 'object' || ans === null) return null;
+    const allDone = items.every((_, i) => Boolean(ans[i]?.correct || ans[i]?.practiced));
+    return allDone ? true : null;
+  }
   return null;
 };
 
@@ -122,6 +136,75 @@ export const HomeworkDoPage: React.FC = () => {
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number | null>(null);
   const [startTime, setStartTime] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [recordingVocabKey, setRecordingVocabKey] = useState<string | null>(null);
+  const [hideVocabMeaning, setHideVocabMeaning] = useState(false);
+
+  const speakWord = (text: string, rate = 0.95) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      showToast({ message: 'Trình duyệt không hỗ trợ phát âm thanh', type: 'info' });
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'en-US';
+    utter.rate = rate;
+    window.speechSynthesis.speak(utter);
+  };
+
+  const handleRecordVocab = (qId: string, vIdx: number, expectedWord: string) => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast({
+        message: 'Trình duyệt chưa hỗ trợ thu âm nhận diện giọng nói',
+        subMessage: 'Hãy dùng Chrome / Edge / Safari mới hoặc bấm "Đã ôn".',
+        type: 'info',
+      });
+      return;
+    }
+
+    const key = `${qId}-${vIdx}`;
+    const recognition = new SpeechRec();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 3;
+
+    setRecordingVocabKey(key);
+
+    recognition.onresult = (event: any) => {
+      const results: string[] = [];
+      for (let i = 0; i < event.results[0].length; i++) {
+        results.push(String(event.results[0][i].transcript || '').trim());
+      }
+      const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+      const targetNorm = normalize(expectedWord);
+      const matched = results.some((r) => normalize(r) === targetNorm || normalize(r).includes(targetNorm));
+      const bestHeard = results[0] || '';
+
+      setAnswers((prev) => ({
+        ...prev,
+        [qId]: {
+          ...(prev[qId] || {}),
+          [vIdx]: { practiced: true, spoken: bestHeard, correct: matched },
+        },
+      }));
+      setRecordingVocabKey(null);
+    };
+
+    recognition.onerror = () => {
+      setRecordingVocabKey(null);
+      showToast({ message: 'Không nghe rõ, bạn thử nói lại gần micro nhé', type: 'info' });
+    };
+
+    recognition.onend = () => {
+      setRecordingVocabKey(null);
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setRecordingVocabKey(null);
+    }
+  };
 
   useEffect(() => {
     if (!codeOrId) return;
@@ -386,6 +469,18 @@ export const HomeworkDoPage: React.FC = () => {
             }
           }
           scores[q.id] = Number(Math.min(maxPoints, earnedSub).toFixed(1));
+        } else if (q.type === 'VOCABULARY') {
+          const items = q.vocabItems || [];
+          const ansMap = typeof studentAns === 'object' && studentAns !== null ? studentAns : {};
+          if (items.length > 0) {
+            let doneCount = 0;
+            items.forEach((_, idx) => {
+              if (ansMap[idx]?.correct || ansMap[idx]?.practiced) doneCount++;
+            });
+            scores[q.id] = Number(((doneCount / items.length) * maxPoints).toFixed(1));
+          } else {
+            scores[q.id] = maxPoints;
+          }
         } else if (q.type === 'ESSAY') {
           const essayContent = typeof studentAns === 'string' ? studentAns : '';
           const evaluation = await HomeworkAiService.evaluateEssay(
@@ -1224,6 +1319,130 @@ export const HomeworkDoPage: React.FC = () => {
                       </div>
                     );
                   })()}
+              </div>
+            )}
+
+            {/* VOCABULARY */}
+            {currentQ.type === 'VOCABULARY' && currentQ.vocabItems && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-500">
+                    Bấm loa để nghe phát âm, bấm micro để thu âm kiểm tra:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHideVocabMeaning((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    {hideVocabMeaning ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    <span>{hideVocabMeaning ? 'Hiện nghĩa' : 'Ẩn nghĩa'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {currentQ.vocabItems.map((item, vIdx) => {
+                    const recKey = `${currentQ.id}-${vIdx}`;
+                    const isRecording = recordingVocabKey === recKey;
+                    const vocabState = (answers[currentQ.id] || {})[vIdx] as
+                      | { practiced?: boolean; spoken?: string; correct?: boolean }
+                      | undefined;
+
+                    return (
+                      <div
+                        key={vIdx}
+                        className={`p-3.5 sm:p-4 rounded-2xl border transition space-y-2.5 ${
+                          vocabState?.correct
+                            ? 'bg-emerald-50/90 dark:bg-emerald-950/50 border-emerald-500'
+                            : vocabState?.spoken && !vocabState?.correct
+                            ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-400'
+                            : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                                {item.word}
+                              </span>
+                              {item.phonetic && (
+                                <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-300">
+                                  {item.phonetic}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
+                              {hideVocabMeaning ? '••••••••' : item.meaning}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                speakWord(item.word, 0.95);
+                                setAnswers((prev) => ({
+                                  ...prev,
+                                  [currentQ.id]: {
+                                    ...(prev[currentQ.id] || {}),
+                                    [vIdx]: { ...(prev[currentQ.id]?.[vIdx] || {}), practiced: true },
+                                  },
+                                }));
+                              }}
+                              className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>Nghe</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => speakWord(item.word, 0.6)}
+                              className="px-2.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                              title="Nghe chậm"
+                            >
+                              0.6x
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRecording}
+                              onClick={() => handleRecordVocab(currentQ.id, vIdx, item.word)}
+                              className={`px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition ${
+                                isRecording
+                                  ? 'bg-rose-600 text-white animate-pulse'
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                              }`}
+                            >
+                              {isRecording ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                              <span>{isRecording ? 'Đang nghe...' : 'Thu âm'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {vocabState?.spoken && (
+                          <div
+                            className={`text-xs font-bold flex items-center gap-1.5 ${
+                              vocabState.correct
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {vocabState.correct ? (
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <XCircle className="w-4 h-4 shrink-0" />
+                            )}
+                            <span>
+                              {vocabState.correct
+                                ? `Phát âm chuẩn! (Nghe được: "${vocabState.spoken}")`
+                                : `Nghe được: "${vocabState.spoken}" — thử phát âm lại nhé`}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

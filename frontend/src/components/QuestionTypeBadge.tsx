@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   BookOpenText,
   Volume2,
+  Mic,
   LucideIcon,
 } from 'lucide-react';
 import { HomeworkQuestionType } from '../types/homework';
@@ -84,6 +85,13 @@ export const QUESTION_TYPE_META: Record<HomeworkQuestionType, QuestionTypeMeta> 
     icon: PenTool,
     badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800/60',
     accentBg: 'bg-violet-600',
+  },
+  VOCABULARY: {
+    label: 'Ôn từ mới (Phát âm & Thu âm)',
+    shortLabel: 'Ôn từ mới',
+    icon: Mic,
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/60',
+    accentBg: 'bg-indigo-600',
   },
 };
 

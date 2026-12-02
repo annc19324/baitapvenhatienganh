@@ -42,6 +42,10 @@ function formatQuestionHtml(q: HomeworkQuestion, idx: number): string {
   } else if (q.type === 'ESSAY') {
     body = `<p class="essay-meta"><em>(Viết khoảng ${q.minWords || 40}–${q.maxWords || 200} từ)</em></p>
       <div class="essay-lines"><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div></div>`;
+  } else if (q.type === 'VOCABULARY' && q.vocabItems) {
+    body = `<table class="match-table"><thead><tr><th>Từ tiếng Anh</th><th>Phiên âm</th><th>Nghĩa tiếng Việt</th></tr></thead><tbody>${q.vocabItems
+      .map((v) => `<tr><td><strong>${escapeHtml(v.word)}</strong></td><td>${escapeHtml(v.phonetic || '')}</td><td>${escapeHtml(v.meaning)}</td></tr>`)
+      .join('')}</tbody></table>`;
   }
 
   return `
@@ -71,6 +75,8 @@ function formatAnswerKeyHtml(q: HomeworkQuestion, idx: number): string {
     ans = `(${escapeHtml(q.correctOption || '')}) → ${escapeHtml(q.correction || '')}`;
   } else if (q.type === 'ESSAY') {
     ans = escapeHtml(q.sampleAnswer || 'Bài tự luận');
+  } else if (q.type === 'VOCABULARY' && q.vocabItems) {
+    ans = q.vocabItems.map((v) => `${escapeHtml(v.word)} (${escapeHtml(v.meaning)})`).join(', ');
   }
   const exp = q.explanation ? ` — <em>Giải thích: ${escapeHtml(q.explanation)}</em>` : '';
   return `<li><strong>Câu ${idx + 1}:</strong> ${ans}${exp}</li>`;

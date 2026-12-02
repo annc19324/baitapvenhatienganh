@@ -45,7 +45,7 @@ function newId(): string {
 
 type ParsedQuestion = HomeworkQuestion;
 
-const COMMAND_TAG_RE = /^\[(?:ĐIỀN|DIEN|FILL|NỐI|NOI|MATCH|SẮP XẾP|SAP XEP|REORDER|SỬA LỖI|SUA LOI|ERROR|TỰ LUẬN|TU LUAN|ESSAY)\]/i;
+const COMMAND_TAG_RE = /^\[(?:ĐIỀN|DIEN|FILL|NỐI|NOI|MATCH|SẮP XẾP|SAP XEP|REORDER|SỬA LỖI|SUA LOI|ERROR|TỰ LUẬN|TU LUAN|ESSAY|TỪ MỚI|TU MOI|VOCAB)\]/i;
 
 /**
  * Extracts standalone `[explanation]` lines from `lines` (leaving command tags intact).
@@ -117,6 +117,9 @@ export function parseQuickPaste(raw: string): ParsedQuestion[] {
     } else if (firstUpper.startsWith('[TỰ LUẬN]') || firstUpper.startsWith('[TU LUAN]') || firstUpper.startsWith('[ESSAY]')) {
       const { cleanLines, explanation } = extractExplanation(lines, true);
       questions.push(parseEssay(cleanLines, explanation));
+    } else if (firstUpper.startsWith('[TỪ MỚI]') || firstUpper.startsWith('[TU MOI]') || firstUpper.startsWith('[VOCAB]')) {
+      const { cleanLines, explanation } = extractExplanation(lines, true);
+      questions.push(parseVocabulary(cleanLines, explanation));
     } else {
       const { cleanLines, explanation } = extractExplanation(lines, true);
       const mcq = parseMcq(cleanLines, explanation);
@@ -287,6 +290,28 @@ function parseEssay(lines: string[], explanation: string): ParsedQuestion {
     minWords,
     maxWords,
     points: 2,
+    explanation,
+  };
+}
+
+// ─── Vocabulary ───────────────────────────────────────────────────────────
+
+function parseVocabulary(lines: string[], explanation: string): ParsedQuestion {
+  const vocabItems: { word: string; phonetic?: string; meaning: string }[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].split('::').map((s) => s.trim());
+    if (parts.length >= 3) {
+      vocabItems.push({ word: parts[0], phonetic: parts[1], meaning: parts.slice(2).join(' :: ') });
+    } else if (parts.length === 2) {
+      vocabItems.push({ word: parts[0], phonetic: '', meaning: parts[1] });
+    }
+  }
+  return {
+    id: newId(),
+    type: 'VOCABULARY',
+    prompt: 'Nghe, phát âm và ôn tập các từ mới sau:',
+    vocabItems,
+    points: Math.max(1, vocabItems.length),
     explanation,
   };
 }

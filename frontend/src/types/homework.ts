@@ -7,7 +7,15 @@ export type HomeworkQuestionType =
   | 'WORD_REORDER'
   | 'ERROR_CORRECTION'
   | 'READING_COMPREHENSION'
-  | 'PRONUNCIATION';
+  | 'PRONUNCIATION'
+  | 'VOCABULARY';
+
+export interface VocabularyItem {
+  word: string;
+  phonetic?: string;
+  meaning: string;
+  example?: string;
+}
 
 export type EducationLevelId =
   | 'MAM_NON'
@@ -93,6 +101,9 @@ export interface HomeworkQuestion {
   // READING_COMPREHENSION
   passage?: string;
   subQuestions?: ReadingSubQuestion[];
+
+  // VOCABULARY
+  vocabItems?: VocabularyItem[];
 }
 
 export interface HomeworkCategory {
