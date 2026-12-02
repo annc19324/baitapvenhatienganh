@@ -20,6 +20,7 @@ import {
   HomeworkQuestion,
   HomeworkQuestionType,
   HomeworkAssignment,
+  HomeworkCategory,
   EducationLevelId,
   TheorySection,
 } from '../types/homework';
@@ -54,6 +55,8 @@ export const HomeworkCreatePage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [code, setCode] = useState(() => generatePinCode());
   const [levelId, setLevelId] = useState<EducationLevelId>('THCS');
+  const [categoryId, setCategoryId] = useState<string>('');
+  const [categories, setCategories] = useState<HomeworkCategory[]>(() => HomeworkStorageService.getCategories());
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(0);
   const [status, setStatus] = useState<'ACTIVE' | 'CLOSED'>('ACTIVE');
 
@@ -90,6 +93,8 @@ export const HomeworkCreatePage: React.FC = () => {
       setDescription(found.description || '');
       setCode(found.code);
       setLevelId(found.levelId || 'THCS');
+      setCategoryId(found.categoryId || '');
+      setCategories(HomeworkStorageService.getCategories());
       setTimeLimitMinutes(found.timeLimitMinutes);
       setStatus(found.status === 'CLOSED' ? 'CLOSED' : 'ACTIVE');
       setQuestions(JSON.parse(JSON.stringify(found.questions)));
@@ -307,6 +312,7 @@ export const HomeworkCreatePage: React.FC = () => {
       description: description.trim(),
       subject: 'Tiếng Anh',
       topic: title.trim(),
+      categoryId: categoryId || undefined,
       levelId,
       orderIndex: existingAssignment?.orderIndex,
       gradeLevel: `${levelMeta.label} (${levelMeta.cefr})`,
@@ -449,6 +455,24 @@ export const HomeworkCreatePage: React.FC = () => {
               onChange={(e) => setDescription(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-base sm:text-sm"
             />
+          </div>
+
+          <div className="sm:col-span-6">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              Danh mục (tuỳ chọn)
+            </label>
+            <select
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-base sm:text-sm font-semibold"
+            >
+              <option value="">-- Không thuộc danh mục nào --</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="sm:col-span-3">

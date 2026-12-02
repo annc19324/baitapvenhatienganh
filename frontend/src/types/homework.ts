@@ -95,6 +95,14 @@ export interface HomeworkQuestion {
   subQuestions?: ReadingSubQuestion[];
 }
 
+export interface HomeworkCategory {
+  id: string;
+  name: string;
+  orderIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface HomeworkAssignment {
   id: string;
   code: string;
@@ -102,6 +110,7 @@ export interface HomeworkAssignment {
   description: string;
   subject: string;
   topic: string;
+  categoryId?: string;
   levelId?: EducationLevelId;
   orderIndex?: number;
   gradeLevel: string;

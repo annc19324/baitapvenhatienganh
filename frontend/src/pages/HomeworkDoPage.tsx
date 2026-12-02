@@ -18,8 +18,11 @@ import {
   BookOpenCheck,
   ClipboardCheck,
   Check,
+  FileDown,
+  FileText,
 } from 'lucide-react';
 import { HomeworkStorageService } from '../services/homeworkStorage';
+import { exportAssignmentToPdf, exportAssignmentToWord } from '../services/homeworkExport';
 import { HomeworkAiService } from '../services/homeworkAi';
 import { HomeworkAssignment, HomeworkQuestion, HomeworkSubmission } from '../types/homework';
 import { useAuth } from '../context/AuthContext';
@@ -502,6 +505,31 @@ export const HomeworkDoPage: React.FC = () => {
               <p className="text-[10px] uppercase font-bold text-slate-400">Tổng điểm</p>
               <p className="text-base font-extrabold text-slate-900 dark:text-white">{assignment.totalPoints}đ</p>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                exportAssignmentToPdf(assignment, false);
+                showToast({ message: 'Đang mở hộp thoại lưu PDF...', type: 'info' });
+              }}
+              className="py-2.5 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-95 transition"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>Tải PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                exportAssignmentToWord(assignment, false);
+                showToast({ message: `Đã tải ${assignment.code}.doc`, type: 'success' });
+              }}
+              className="py-2.5 px-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-95 transition"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Tải Word</span>
+            </button>
           </div>
 
           {assignment.theory && (

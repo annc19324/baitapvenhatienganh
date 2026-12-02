@@ -10,18 +10,21 @@
  *     preventing newly created items (e.g. ENG-GQT8) from ever being wiped by a stale pull.
  */
 
-import { HomeworkAssignment, HomeworkSubmission } from '../types/homework';
+import { HomeworkAssignment, HomeworkCategory, HomeworkSubmission } from '../types/homework';
 import { PRESET_TEMPLATES } from './homeworkPresets';
 import { apiGet, apiGetRaw, apiPut, apiDelete, apiPost } from './apiClient';
 
 const ASSIGNMENTS_KEY = 'engwork_assignments_v2';
 const SUBMISSIONS_KEY = 'engwork_submissions_v2';
+const CATEGORIES_KEY = 'engwork_categories_v1';
 const LEGACY_ASSIGNMENTS_KEY = 'smartdoc_homework_assignments_v1';
 const SYNC_TS_KEY = 'engwork_sync_ts';
 const PENDING_ASSIGN_UPSERTS_KEY = 'engwork_pending_assign_upserts';
 const PENDING_ASSIGN_DELETES_KEY = 'engwork_pending_assign_deletes';
 const PENDING_SUB_UPSERTS_KEY = 'engwork_pending_sub_upserts';
 const PENDING_SUB_DELETES_KEY = 'engwork_pending_sub_deletes';
+const PENDING_CAT_UPSERTS_KEY = 'engwork_pending_cat_upserts';
+const PENDING_CAT_DELETES_KEY = 'engwork_pending_cat_deletes';
 
 function invalidateSyncCache() {
   localStorage.removeItem(SYNC_TS_KEY);
@@ -127,6 +130,19 @@ function localSetSubmissions(list: HomeworkSubmission[]): void {
   localStorage.setItem(SUBMISSIONS_KEY, JSON.stringify(list));
 }
 
+function localGetCategories(): HomeworkCategory[] {
+  try {
+    const data = localStorage.getItem(CATEGORIES_KEY);
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+}
+
+function localSetCategories(list: HomeworkCategory[]): void {
+  localStorage.setItem(CATEGORIES_KEY, JSON.stringify(list));
+}
+
 // ─── Main service class ────────────────────────────────────────────────────
 
 let _syncInFlight: Promise<boolean> | null = null;
@@ -188,6 +204,22 @@ export class HomeworkStorageService {
       const ok = await apiDelete(`/api/engwork/submissions/${id}`);
       if (ok) removeIdFromSet(PENDING_SUB_DELETES_KEY, id);
     }
+
+    const localCats = localGetCategories();
+    for (const id of getIdSet(PENDING_CAT_UPSERTS_KEY)) {
+      const item = localCats.find((c) => c.id === id);
+      if (item) {
+        const res = await apiPut(`/api/engwork/categories/${id}`, item, true);
+        if (res) removeIdFromSet(PENDING_CAT_UPSERTS_KEY, id);
+      } else {
+        removeIdFromSet(PENDING_CAT_UPSERTS_KEY, id);
+      }
+    }
+
+    for (const id of getIdSet(PENDING_CAT_DELETES_KEY)) {
+      const ok = await apiDelete(`/api/engwork/categories/${id}`);
+      if (ok) removeIdFromSet(PENDING_CAT_DELETES_KEY, id);
+    }
   }
 
   /** Pull fresh data from backend; backend is the source of truth so deletions sync too. */
@@ -207,9 +239,10 @@ export class HomeworkStorageService {
           return true; // already up to date
         }
 
-        const [assignRes, remoteSubmissions, remoteSiteConfig] = await Promise.all([
+        const [assignRes, remoteSubmissions, remoteCategories, remoteSiteConfig] = await Promise.all([
           apiGetRaw<{ initialized?: boolean; data?: HomeworkAssignment[] }>('/api/engwork/assignments'),
           apiGet<HomeworkSubmission[]>('/api/engwork/submissions'),
+          apiGet<HomeworkCategory[]>('/api/engwork/categories'),
           apiGet<Record<string, any>>('/api/engwork/site-config'),
         ]);
 
@@ -256,6 +289,21 @@ export class HomeworkStorageService {
           localSetSubmissions(mergedSubs);
         }
 
+        if (remoteCategories) {
+          const pendingCatUpserts = getIdSet(PENDING_CAT_UPSERTS_KEY);
+          const pendingCatDeletes = new Set(getIdSet(PENDING_CAT_DELETES_KEY));
+          const localCatMap = new Map(localGetCategories().map((c) => [c.id, c]));
+          const mergedCats = remoteCategories.filter((c) => !pendingCatDeletes.has(c.id));
+          const mergedCatIds = new Set(mergedCats.map((c) => c.id));
+          for (const id of pendingCatUpserts) {
+            const localItem = localCatMap.get(id);
+            if (localItem && !mergedCatIds.has(id)) {
+              mergedCats.push(localItem);
+            }
+          }
+          localSetCategories(mergedCats);
+        }
+
         if (remoteSiteConfig && Object.keys(remoteSiteConfig).length > 0) {
           const existing = JSON.parse(localStorage.getItem('engwork_site_config_v1') || '{}');
           localStorage.setItem('engwork_site_config_v1', JSON.stringify({ ...existing, ...remoteSiteConfig }));
@@ -279,6 +327,66 @@ export class HomeworkStorageService {
 
     _syncInFlight = run();
     return _syncInFlight;
+  }
+
+  // ── Categories ───────────────────────────────────────────────────────────
+
+  static getCategories(): HomeworkCategory[] {
+    return localGetCategories().sort((a, b) => {
+      const oa = a.orderIndex ?? 999;
+      const ob = b.orderIndex ?? 999;
+      if (oa !== ob) return oa - ob;
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    });
+  }
+
+  static async saveCategoryAsync(
+    category: HomeworkCategory
+  ): Promise<{ category: HomeworkCategory; synced: boolean }> {
+    const all = localGetCategories();
+    const updated: HomeworkCategory = {
+      ...category,
+      createdAt: category.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const idx = all.findIndex((c) => c.id === category.id);
+    if (idx >= 0) all[idx] = updated;
+    else all.push(updated);
+    localSetCategories(all);
+    removeIdFromSet(PENDING_CAT_DELETES_KEY, updated.id);
+    addIdToSet(PENDING_CAT_UPSERTS_KEY, updated.id);
+
+    const res = await apiPut(`/api/engwork/categories/${updated.id}`, updated, true);
+    if (res) {
+      removeIdFromSet(PENDING_CAT_UPSERTS_KEY, updated.id);
+      invalidateSyncCache();
+      return { category: updated, synced: true };
+    }
+    return { category: updated, synced: false };
+  }
+
+  static async deleteCategoryAsync(id: string): Promise<{ deleted: boolean; synced: boolean }> {
+    const all = localGetCategories();
+    const filtered = all.filter((c) => c.id !== id);
+    if (filtered.length === all.length) return { deleted: false, synced: true };
+
+    localSetCategories(filtered);
+    removeIdFromSet(PENDING_CAT_UPSERTS_KEY, id);
+    addIdToSet(PENDING_CAT_DELETES_KEY, id);
+
+    // Clear categoryId from any assignments in that category
+    const assigns = localGetAssignments();
+    const affected = assigns.filter((a) => a.categoryId === id);
+    for (const a of affected) {
+      await this.saveAssignmentAsync({ ...a, categoryId: undefined });
+    }
+
+    const ok = await apiDelete(`/api/engwork/categories/${id}`);
+    if (ok) {
+      removeIdFromSet(PENDING_CAT_DELETES_KEY, id);
+      invalidateSyncCache();
+    }
+    return { deleted: true, synced: ok };
   }
 
   // ── Assignments ──────────────────────────────────────────────────────────

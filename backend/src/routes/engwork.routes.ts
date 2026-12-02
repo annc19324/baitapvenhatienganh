@@ -308,6 +308,49 @@ router.post('/submissions/rename-student', requireAdmin, async (req: Request, re
 });
 
 // ═══════════════════════════════════════════════════════════
+// CATEGORIES
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * GET /api/engwork/categories
+ */
+router.get('/categories', async (_req: Request, res: Response) => {
+  try {
+    const rows = await prisma.engworkKV.findMany({
+      where: { key: { startsWith: 'category:' } },
+    });
+    res.json({ success: true, data: rows.map((r) => JSON.parse(r.value)) });
+  } catch (e: any) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+/**
+ * PUT /api/engwork/categories/:id  (admin)
+ */
+router.put('/categories/:id', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const data = { ...req.body, id: req.params.id, updatedAt: new Date().toISOString() };
+    await kvSet(`category:${req.params.id}`, data);
+    res.json({ success: true, data });
+  } catch (e: any) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+/**
+ * DELETE /api/engwork/categories/:id  (admin)
+ */
+router.delete('/categories/:id', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    await kvDelete(`category:${req.params.id}`);
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════
 // SITE CONFIG
 // ═══════════════════════════════════════════════════════════
 

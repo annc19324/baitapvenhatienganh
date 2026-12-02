@@ -18,9 +18,13 @@ import {
   Plus,
   Pencil,
   Trash2,
+  Folder,
+  FileDown,
+  FileText,
 } from 'lucide-react';
 import { HomeworkStorageService } from '../services/homeworkStorage';
-import { HomeworkAssignment, EducationLevelId } from '../types/homework';
+import { exportAssignmentToPdf, exportAssignmentToWord } from '../services/homeworkExport';
+import { HomeworkAssignment, HomeworkCategory, EducationLevelId } from '../types/homework';
 import { useAuth } from '../context/AuthContext';
 import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../context/ToastContext';
@@ -38,6 +42,8 @@ export const HomeworkHubPage: React.FC = () => {
   const { copyAndNotify, showToast } = useToast();
 
   const [assignments, setAssignments] = useState<HomeworkAssignment[]>([]);
+  const [categories, setCategories] = useState<HomeworkCategory[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedLevel, setSelectedLevel] = useState<EducationLevelId | 'ALL'>('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
@@ -49,18 +55,15 @@ export const HomeworkHubPage: React.FC = () => {
   const [nameDraft, setNameDraft] = useState(studentName);
 
   useEffect(() => {
-    // Initialize + sync from backend, then refresh list
-    HomeworkStorageService.initializeAsync().then(() => {
+    const refresh = () => {
       setAssignments(HomeworkStorageService.getAssignments());
-    });
-    // Also set immediately from cache for instant display
-    setAssignments(HomeworkStorageService.getAssignments());
-
-    const onSynced = () => {
-      setAssignments(HomeworkStorageService.getAssignments());
+      setCategories(HomeworkStorageService.getCategories());
     };
-    window.addEventListener('engwork:synced', onSynced);
-    return () => window.removeEventListener('engwork:synced', onSynced);
+    HomeworkStorageService.initializeAsync().then(refresh);
+    refresh();
+
+    window.addEventListener('engwork:synced', refresh);
+    return () => window.removeEventListener('engwork:synced', refresh);
   }, []);
 
   useEffect(() => {
@@ -143,19 +146,37 @@ export const HomeworkHubPage: React.FC = () => {
     });
   };
 
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, HomeworkCategory>();
+    categories.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [categories]);
+
   const filteredAssignments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return assignments.filter((a) => {
-      if (selectedLevel !== 'ALL' && a.levelId !== selectedLevel) return false;
-      if (!q) return true;
-      return (
-        a.title.toLowerCase().includes(q) ||
-        a.code.toLowerCase().includes(q) ||
-        a.topic.toLowerCase().includes(q) ||
-        a.gradeLevel.toLowerCase().includes(q)
-      );
-    });
-  }, [assignments, selectedLevel, searchQuery]);
+    return assignments
+      .filter((a) => {
+        if (selectedCategory !== 'ALL' && a.categoryId !== selectedCategory) return false;
+        if (selectedLevel !== 'ALL' && a.levelId !== selectedLevel) return false;
+        if (!q) return true;
+        return (
+          a.title.toLowerCase().includes(q) ||
+          a.code.toLowerCase().includes(q) ||
+          a.topic.toLowerCase().includes(q) ||
+          a.gradeLevel.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const catA = a.categoryId ? categoryMap.get(a.categoryId) : undefined;
+        const catB = b.categoryId ? categoryMap.get(b.categoryId) : undefined;
+        if (catA && !catB) return -1;
+        if (!catA && catB) return 1;
+        if (catA && catB && catA.id !== catB.id) {
+          return (catA.orderIndex ?? 999) - (catB.orderIndex ?? 999);
+        }
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+  }, [assignments, categoryMap, selectedCategory, selectedLevel, searchQuery]);
 
   return (
     <div className="space-y-4 sm:space-y-7 animate-fade-in">
@@ -286,6 +307,63 @@ export const HomeworkHubPage: React.FC = () => {
         </div>
       </section>
 
+      {/* ================= PRIORITY CATEGORIES (ABOVE LATEST ASSIGNMENTS) ================= */}
+      {categories.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Folder className="w-4 h-4 text-brand" />
+              <span>Danh mục bài tập</span>
+            </h2>
+            {selectedCategory !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('ALL')}
+                className="text-xs font-bold text-brand hover:underline"
+              >
+                Hiện tất cả
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('ALL')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border whitespace-nowrap transition shrink-0 flex items-center gap-1.5 ${
+                selectedCategory === 'ALL'
+                  ? 'btn-brand border-transparent shadow-sm'
+                  : 'surface-card text-slate-700 dark:text-slate-300 hover:border-slate-300'
+              }`}
+            >
+              <Folder className="w-3.5 h-3.5" />
+              <span>Tất cả ({assignments.length})</span>
+            </button>
+            {categories.map((cat) => {
+              const count = assignments.filter((a) => a.categoryId === cat.id).length;
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(active ? 'ALL' : cat.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border whitespace-nowrap transition shrink-0 flex items-center gap-1.5 ${
+                    active
+                      ? 'btn-brand border-transparent shadow-sm'
+                      : 'surface-card text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                  }`}
+                >
+                  <Folder className="w-3.5 h-3.5" />
+                  <span>{cat.name}</span>
+                  <span className={`text-[11px] ${active ? 'opacity-85' : 'text-slate-400'}`}>
+                    ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* ================= LEVEL ROADMAP FILTER ================= */}
       <section className="space-y-2.5 sm:space-y-3">
         <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -414,7 +492,15 @@ export const HomeworkHubPage: React.FC = () => {
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <EducationLevelBadge levelId={assignment.levelId} />
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <EducationLevelBadge levelId={assignment.levelId} />
+                        {assignment.categoryId && categoryMap.get(assignment.categoryId) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold">
+                            <Folder className="w-3 h-3" />
+                            <span>{categoryMap.get(assignment.categoryId)!.name}</span>
+                          </span>
+                        )}
+                      </div>
                       <span className="font-mono font-extrabold text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                         {assignment.code}
                       </span>
@@ -482,38 +568,65 @@ export const HomeworkHubPage: React.FC = () => {
                       </button>
                     </div>
 
-                    {isAdmin && (
-                      <div className="flex items-center justify-end gap-1 pt-1">
+                    <div className="flex items-center justify-between gap-1.5 pt-1">
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => navigate(`/homework/edit/${assignment.id}`)}
-                          title="Chỉnh sửa bài tập & lý thuyết"
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold inline-flex items-center gap-1"
+                          onClick={() => {
+                            exportAssignmentToPdf(assignment, false);
+                            showToast({ message: 'Đang mở hộp thoại lưu PDF...', type: 'info' });
+                          }}
+                          title="Tải xuống PDF"
+                          className="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-95"
                         >
-                          <Pencil className="w-3 h-3" /> Sửa
+                          <FileDown className="w-3 h-3" /> PDF
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleCopyLink(assignment)}
-                          title="Sao chép link"
-                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          onClick={() => {
+                            exportAssignmentToWord(assignment, false);
+                            showToast({ message: `Đã tải ${assignment.code}.doc`, type: 'success' });
+                          }}
+                          title="Tải xuống Word (.doc)"
+                          className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-95"
                         >
-                          {copiedId === assignment.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <Share2 className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAdminDelete(assignment)}
-                          title="Xóa bài tập"
-                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <FileText className="w-3 h-3" /> Word
                         </button>
                       </div>
-                    )}
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/homework/edit/${assignment.id}`)}
+                            title="Chỉnh sửa bài tập & lý thuyết"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" /> Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(assignment)}
+                            title="Sao chép link"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          >
+                            {copiedId === assignment.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <Share2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdminDelete(assignment)}
+                            title="Xóa bài tập"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -568,6 +681,29 @@ export const HomeworkHubPage: React.FC = () => {
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>Làm bài</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportAssignmentToPdf(assignment, false);
+                        showToast({ message: 'Đang mở hộp thoại lưu PDF...', type: 'info' });
+                      }}
+                      title="Tải xuống PDF"
+                      className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <FileDown className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportAssignmentToWord(assignment, false);
+                        showToast({ message: `Đã tải ${assignment.code}.doc`, type: 'success' });
+                      }}
+                      title="Tải xuống Word (.doc)"
+                      className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <FileText className="w-4 h-4" />
                     </button>
 
                     {isAdmin && (

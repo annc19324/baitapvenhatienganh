@@ -26,16 +26,22 @@ import {
   Save,
   X,
   History,
+  Folder,
+  ArrowUp,
+  ArrowDown,
+  FileDown,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { HomeworkStorageService, StudentSummary } from '../services/homeworkStorage';
-import { HomeworkAssignment, HomeworkSubmission, EducationLevelId } from '../types/homework';
+import { exportAssignmentToPdf, exportAssignmentToWord } from '../services/homeworkExport';
+import { HomeworkAssignment, HomeworkCategory, HomeworkSubmission, EducationLevelId } from '../types/homework';
 import { EDUCATION_LEVELS, EducationLevelBadge } from '../components/EducationLevelBadge';
 import { AppearanceManager } from '../components/AppearanceManager';
 
-type AdminTab = 'attempts' | 'students' | 'submissions' | 'assignments' | 'appearance';
-const VALID_ADMIN_TABS: AdminTab[] = ['attempts', 'students', 'submissions', 'assignments', 'appearance'];
+type AdminTab = 'attempts' | 'students' | 'submissions' | 'assignments' | 'categories' | 'appearance';
+const VALID_ADMIN_TABS: AdminTab[] = ['attempts', 'students', 'submissions', 'assignments', 'categories', 'appearance'];
 
 function formatRelativeTime(iso: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -92,7 +98,13 @@ export const AdminDashboardPage: React.FC = () => {
   const [assignments, setAssignments] = useState<HomeworkAssignment[]>([]);
   const [submissions, setSubmissions] = useState<HomeworkSubmission[]>([]);
   const [studentSummaries, setStudentSummaries] = useState<StudentSummary[]>([]);
+  const [categories, setCategories] = useState<HomeworkCategory[]>([]);
   const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
+
+  // Category CRUD state
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -134,9 +146,82 @@ export const AdminDashboardPage: React.FC = () => {
     setAssignments(assigns);
     setSubmissions(HomeworkStorageService.getSubmissions());
     setStudentSummaries(HomeworkStorageService.getStudentSummaries());
+    setCategories(HomeworkStorageService.getCategories());
     if (!newSubAssignId && assigns.length > 0) {
       setNewSubAssignId(assigns[0].id);
     }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newCategoryName.trim();
+    if (!clean) {
+      showToast({ message: 'Vui lòng nhập tên danh mục', type: 'error' });
+      return;
+    }
+    const cat: HomeworkCategory = {
+      id: `cat-${Date.now()}`,
+      name: clean,
+      orderIndex: categories.length,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const { synced } = await HomeworkStorageService.saveCategoryAsync(cat);
+    setNewCategoryName('');
+    loadData();
+    showToast({
+      message: `Đã thêm danh mục "${clean}"`,
+      subMessage: synced ? 'Đã đồng bộ lên máy chủ' : undefined,
+      type: 'success',
+    });
+  };
+
+  const handleSaveCategoryRename = async (cat: HomeworkCategory) => {
+    const clean = editingCatName.trim();
+    setEditingCatId(null);
+    if (!clean || clean === cat.name) return;
+    const { synced } = await HomeworkStorageService.saveCategoryAsync({ ...cat, name: clean });
+    loadData();
+    showToast({
+      message: `Đã đổi tên danh mục thành "${clean}"`,
+      subMessage: synced ? 'Đã đồng bộ' : undefined,
+      type: 'success',
+    });
+  };
+
+  const handleMoveCategory = async (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= categories.length) return;
+    const a = categories[index];
+    const b = categories[target];
+    await Promise.all([
+      HomeworkStorageService.saveCategoryAsync({ ...a, orderIndex: target }),
+      HomeworkStorageService.saveCategoryAsync({ ...b, orderIndex: index }),
+    ]);
+    loadData();
+  };
+
+  const handleDeleteCategory = async (cat: HomeworkCategory) => {
+    const { synced } = await HomeworkStorageService.deleteCategoryAsync(cat.id);
+    loadData();
+    showToast({
+      message: `Đã xóa danh mục "${cat.name}"`,
+      subMessage: synced ? 'Đã đồng bộ lên máy chủ' : undefined,
+      type: 'success',
+    });
+  };
+
+  const handleAssignCategory = async (assign: HomeworkAssignment, categoryId: string) => {
+    const { synced } = await HomeworkStorageService.saveAssignmentAsync({
+      ...assign,
+      categoryId: categoryId || undefined,
+    });
+    loadData();
+    showToast({
+      message: categoryId ? 'Đã chuyển bài tập vào danh mục' : 'Đã bỏ bài tập khỏi danh mục',
+      subMessage: synced ? 'Đã đồng bộ' : undefined,
+      type: 'success',
+    });
   };
 
   const handleInlineLogin = (e: React.FormEvent) => {
@@ -531,6 +616,7 @@ export const AdminDashboardPage: React.FC = () => {
               { id: 'students', label: `Học sinh (${studentSummaries.length})` },
               { id: 'submissions', label: `Điểm thi (${submissions.length})` },
               { id: 'assignments', label: `Bài tập (${assignments.length})` },
+              { id: 'categories', label: `Danh mục (${categories.length})`, icon: Folder },
               { id: 'appearance', label: 'Logo & Giao diện', icon: Palette },
             ] as const
           ).map((t) => {
@@ -1097,10 +1183,23 @@ export const AdminDashboardPage: React.FC = () => {
                       {assign.status === 'ACTIVE' ? 'Đang mở' : 'Đã khóa'}
                     </strong>
                   </p>
+
+                  <select
+                    value={assign.categoryId || ''}
+                    onChange={(e) => handleAssignCategory(assign, e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="">-- Chưa phân danh mục --</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        Danh mục: {cat.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
                       onClick={() => navigate(`/homework/edit/${assign.id}`)}
@@ -1117,6 +1216,32 @@ export const AdminDashboardPage: React.FC = () => {
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Mở</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportAssignmentToPdf(assign, true);
+                        showToast({ message: 'Đang mở hộp thoại lưu PDF...', type: 'info' });
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1"
+                      title="Tải PDF (kèm đáp án)"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportAssignmentToWord(assign, true);
+                        showToast({ message: `Đã tải ${assign.code}.doc`, type: 'success' });
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1"
+                      title="Tải Word (.doc)"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Word</span>
                     </button>
 
                     <button
@@ -1159,7 +1284,130 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* ================= TAB 4: LOGO, COLORS & BACKGROUND ================= */}
+      {/* ================= TAB 4: CATEGORIES ================= */}
+      {activeTab === 'categories' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateCategory} className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              placeholder="Tên danh mục mới (VD: Ngữ pháp cơ bản, Đề thi thử THPT...)"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              className="flex-1 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button
+              type="submit"
+              className="px-5 py-2.5 btn-brand font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Thêm danh mục</span>
+            </button>
+          </form>
+
+          {categories.length === 0 ? (
+            <div className="surface-card rounded-3xl py-12 px-6 text-center text-sm text-slate-500">
+              Chưa có danh mục nào. Hãy thêm danh mục để sắp xếp bài tập gọn gàng hơn.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {categories.map((cat, idx) => {
+                const count = assignments.filter((a) => a.categoryId === cat.id).length;
+                const isEditing = editingCatId === cat.id;
+                return (
+                  <div
+                    key={cat.id}
+                    className="surface-card rounded-2xl p-4 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <Folder className="w-4 h-4" />
+                      </div>
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5 flex-1">
+                          <input
+                            type="text"
+                            value={editingCatName}
+                            onChange={(e) => setEditingCatName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveCategoryRename(cat);
+                              if (e.key === 'Escape') setEditingCatId(null);
+                            }}
+                            autoFocus
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-white dark:bg-slate-800 text-sm font-bold focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCategoryRename(cat)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                          >
+                            Lưu
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCatId(null)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-bold"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                            {cat.name}
+                          </h3>
+                          <p className="text-xs text-slate-500">{count} bài tập</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveCategory(idx, -1)}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-30"
+                        title="Đưa lên"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === categories.length - 1}
+                        onClick={() => handleMoveCategory(idx, 1)}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-30"
+                        title="Đưa xuống"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCatId(cat.id);
+                          setEditingCatName(cat.name);
+                        }}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-brand"
+                        title="Đổi tên danh mục"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(cat)}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-rose-600"
+                        title="Xóa danh mục"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 5: LOGO, COLORS & BACKGROUND ================= */}
       {activeTab === 'appearance' && <AppearanceManager />}
 
       {/* ================= EDIT SUBMISSION MODAL ================= */}
