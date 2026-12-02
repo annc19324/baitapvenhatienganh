@@ -608,8 +608,8 @@ export const AdminDashboardPage: React.FC = () => {
       </section>
 
       {/* ================= TABS & SEARCH ================= */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-2xl overflow-x-auto no-scrollbar">
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-2xl overflow-x-auto no-scrollbar w-full">
           {(
             [
               { id: 'attempts', label: `Lượt làm bài (${submissions.length})`, icon: History },
